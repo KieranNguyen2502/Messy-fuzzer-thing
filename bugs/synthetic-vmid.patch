@@ -1,0 +1,13 @@
+diff --git a/core/cva6_mmu/cva6_tlb.sv b/core/cva6_mmu/cva6_tlb.sv
+index d2d3f34d0..d6568a56c 100644
+--- a/core/cva6_mmu/cva6_tlb.sv
++++ b/core/cva6_mmu/cva6_tlb.sv
+@@ -210,7 +210,7 @@ module cva6_tlb
+       match_asid[i] = ((lu_asid_i == tags_q[i].asid || content_q[i].pte.g) && s_st_enbl_i) || !s_st_enbl_i;
+ 
+       if (CVA6Cfg.RVH) begin
+-        match_vmid[i] = (lu_vmid_i == tags_q[i].vmid && g_st_enbl_i) || !g_st_enbl_i;
++        match_vmid[i] = 1'b1;
+       end
+ 
+       // Check if that S-stage and G-stage modes corresponds, and that

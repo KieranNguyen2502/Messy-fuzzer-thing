@@ -1,0 +1,7 @@
+Outside this repository, exact versions used:
+cva6  https://github.com/openhwfoundation/cva6.git  bc70d82da186048a64b95060fb22f388895a2909  local changes: corev_apu/tb/ariane_tb.cpp 
+cva6-main  https://github.com/openhwfoundation/cva6.git  5a345271bf1e962f15e408efa2d115e92f2bc816  local changes: corev_apu/tb/ariane_tb.cpp 
+riescue  https://github.com/tenstorrent/riescue.git  213cab738cd015b744410d51e65ec537d7231e7e  local changes: 
+rememberr  https://github.com/comsec-group/rememberr.git  4fce1cff3c3dc33c75580a0bd1634e29fcd30762  local changes: 
+tools/riscv-isa-sim  https://github.com/riscv-software-src/riscv-isa-sim.git  c2fe2917868f53f6591fee3965868013298ddddc  local changes: 
+riescue-cva6 is a copy of riescue's CVA6 setup; only the CPU config used by the fuzzer is kept here.

@@ -1,0 +1,179 @@
+diff --git a/core/cva6_mmu/cva6_mmu.sv b/core/cva6_mmu/cva6_mmu.sv
+index 4bc1c50..9566bd2 100644
+--- a/core/cva6_mmu/cva6_mmu.sv
++++ b/core/cva6_mmu/cva6_mmu.sv
+@@ -196,7 +196,9 @@ module cva6_mmu
+       !((&fetch_areq_i.fetch_vaddr[CVA6Cfg.VLEN-1:CVA6Cfg.SV-1]) == 1'b1 ||
+         (|fetch_areq_i.fetch_vaddr[CVA6Cfg.VLEN-1:CVA6Cfg.SV-1]) == 1'b0);
+   assign itlb_lu_access = fetch_areq_i.fetch_req && !fetch_noncanonical;
+-  assign dtlb_lu_access = lsu_req_i & !misaligned_ex_i.valid;
++  // Set when a new request must wait for the request in s1, see below
++  logic lsu_req_hold;
++  assign dtlb_lu_access = lsu_req_i & !lsu_req_hold & !misaligned_ex_i.valid;
+   assign itlb_lu_asid = v_i ? vs_asid_i : asid_i;
+   assign dtlb_lu_asid = (ld_st_v_i || flush_tlb_vvma_i) ? vs_asid_i : asid_i;
+ 
+@@ -347,9 +349,6 @@ module cva6_mmu
+       .v_i,
+       .ld_st_v_i,
+       .hlvx_inst_i           (hlvx_inst_i),
+-      .priv_lvl_i,
+-      .ld_st_priv_lvl_i,
+-      .vs_sum_i,
+ 
+       .lsu_is_store_i   (lsu_is_store_i),
+       // PTW memory interface
+@@ -479,8 +478,7 @@ module cva6_mmu
+         // --------//
+         // if we hit the ITLB output the request signal immediately
+         fetch_arsp_o.fetch_valid = fetch_areq_i.fetch_req;
+-        // a VS-stage page fault comes before a G-stage fault
+-        if (CVA6Cfg.RVH && i_g_st_access_err && !iaccess_err) begin
++        if (CVA6Cfg.RVH && i_g_st_access_err) begin
+           fetch_arsp_o.fetch_exception.cause = riscv::INSTR_GUEST_PAGE_FAULT;
+           fetch_arsp_o.fetch_exception.valid = 1'b1;
+           if (CVA6Cfg.TvalEn)
+@@ -560,8 +558,18 @@ module cva6_mmu
+   logic dtlb_hit_n, dtlb_hit_q;
+   logic [CVA6Cfg.PtLevels-2:0] dtlb_is_page_n, dtlb_is_page_q;
+ 
++  // HLV/HSV bit of the new request, zero without a request
++  logic hs_ld_st_inst;
++  assign hs_ld_st_inst = hs_ld_st_inst_i && lsu_req_i;
++
++  // The CSR view of csr_hs_ld_st_inst_o serves both the lookup of the new
++  // request and the checks and paddr of the request in s1. If the two
++  // differ in their HLV/HSV bit, hold the new request for a cycle.
++  assign lsu_req_hold = CVA6Cfg.RVH && lsu_req_i && lsu_req_q && (hs_ld_st_inst != hs_ld_st_inst_q);
++
+   // check if we need to do translation or if we are always ready (e.g.: we are not translating anything)
+-  assign lsu_dtlb_hit_o = (en_ld_st_translation_i || en_ld_st_g_translation_i) ? dtlb_lu_hit : 1'b1;
++  assign lsu_dtlb_hit_o = !lsu_req_hold &&
++                          ((en_ld_st_translation_i || en_ld_st_g_translation_i) ? dtlb_lu_hit : 1'b1);
+ 
+   //  Registered alongside the response, see the port comment.
+   assign lsu_vaddr_o = lsu_vaddr_q;
+@@ -573,7 +581,7 @@ module cva6_mmu
+   always_comb begin : data_interface
+     // save request and DTLB response
+     lsu_vaddr_n = lsu_vaddr_i;
+-    lsu_req_n = lsu_req_i;
++    lsu_req_n = lsu_req_i && !lsu_req_hold;
+     dtlb_pte_n = dtlb_content;
+     dtlb_hit_n = dtlb_lu_hit;
+     lsu_is_store_n = lsu_is_store_i;
+@@ -585,7 +593,7 @@ module cva6_mmu
+     lsu_exception_o = misaligned_ex_q;
+ 
+     // mute misaligned exceptions if there is no request otherwise they will throw accidental exceptions
+-    misaligned_ex_n.valid = misaligned_ex_i.valid & lsu_req_i;
++    misaligned_ex_n.valid = misaligned_ex_i.valid & lsu_req_n;
+ 
+     // we work with SV39 or SV32, so if VM is enabled, check that all bits [CVA6Cfg.VLEN-1:CVA6Cfg.SV-1] are equal to bit [CVA6Cfg.SV]
+     canonical_addr_check = (lsu_req_q && en_ld_st_translation_i &&
+@@ -609,10 +617,10 @@ module cva6_mmu
+     hlvx_x_err = 1'b0;
+     if (CVA6Cfg.RVH) begin
+       lsu_tinst_n = lsu_tinst_i;
+-      hs_ld_st_inst_n = hs_ld_st_inst_i;
++      hs_ld_st_inst_n = hs_ld_st_inst && !lsu_req_hold;
+       hlvx_inst_n = hlvx_inst_i;
+       lsu_gpaddr_n[(CVA6Cfg.IS_XLEN32 ? CVA6Cfg.VLEN: CVA6Cfg.GPLEN)-1:0] = dtlb_gpaddr[(CVA6Cfg.IS_XLEN32 ? CVA6Cfg.VLEN: CVA6Cfg.GPLEN)-1:0];
+-      csr_hs_ld_st_inst_o = hs_ld_st_inst_i || hs_ld_st_inst_q;
++      csr_hs_ld_st_inst_o = (hs_ld_st_inst && !lsu_req_hold) || hs_ld_st_inst_q;
+       // The PTW path has its own permission checks while populating translation
+       // state. Once a G-stage translation is cached and a later LSU access hits in
+       // the DTLB, the hit path still has to re-check permissions against the
+diff --git a/core/cva6_mmu/cva6_ptw.sv b/core/cva6_mmu/cva6_ptw.sv
+index 6366db8..6e0d307 100644
+--- a/core/cva6_mmu/cva6_ptw.sv
++++ b/core/cva6_mmu/cva6_ptw.sv
+@@ -49,9 +49,6 @@ module cva6_ptw
+     input logic v_i,  // current virtualization mode bit
+     input logic ld_st_v_i,  // load/store virtualization mode bit
+     input logic hlvx_inst_i,  // is a HLVX load/store instruction
+-    input riscv::priv_lvl_t priv_lvl_i,  // privilege level of instruction fetches
+-    input riscv::priv_lvl_t ld_st_priv_lvl_i,  // privilege level of loads and stores
+-    input logic vs_sum_i,  // vsstatus.SUM
+     input logic mbe_i,  // data endianness of the processor
+ 
+     input  logic             lsu_is_store_i,     // this translation was triggered by a store
+@@ -160,19 +157,6 @@ module cva6_ptw
+ 
+   // is this an instruction page table walk?
+   logic is_instr_ptw_q, is_instr_ptw_n;
+-
+-  // U and SUM check of a VS-stage leaf PTE that is followed by the G-stage
+-  // translation of its GPA. The MMU checks U and SUM on TLB hits only, but a
+-  // G-stage fault of the GPA must not hide this VS-stage page fault.
+-  logic vs_u_err;
+-  always_comb begin
+-    vs_u_err = 1'b0;
+-    if (CVA6Cfg.RVH && ptw_stage_q == S_STAGE &&
+-        (is_instr_ptw_q ? enable_g_translation_i : en_ld_st_g_translation_i)) begin
+-      if (is_instr_ptw_q) vs_u_err = (priv_lvl_i == riscv::PRIV_LVL_U) ? !pte.u : pte.u;
+-      else vs_u_err = (ld_st_priv_lvl_i == riscv::PRIV_LVL_U) ? !pte.u : (pte.u && !vs_sum_i);
+-    end
+-  end
+   // Translation enables of the walk being started or in progress: the instruction side or the
+   // load/store side. An instruction walk can overlap a load/store (such as an HLV) in another
+   // virtualization mode, so the two sides must not be mixed.
+@@ -557,7 +541,7 @@ module cva6_ptw
+                 // doesn't put a useless entry into the TLB. The same idea applies
+                 // to the access flag since we let the access flag be managed by SW.
+                 if ((!pte.x && (!CVA6Cfg.RVH || ptw_stage_q != G_INTERMED_STAGE)) || !pte.a
+-                    || (CVA6Cfg.RVH && ptw_stage_q == G_INTERMED_STAGE && !pte.r) || vs_u_err) begin
++                    || (CVA6Cfg.RVH && ptw_stage_q == G_INTERMED_STAGE && !pte.r)) begin
+                   state_d = PROPAGATE_ERROR;
+                   if (CVA6Cfg.RVH) ptw_stage_d = ptw_stage_q;
+                 end else if ((CVA6Cfg.RVH && ((ptw_stage_q == G_FINAL_STAGE) || !enable_g_translation_i)) || !CVA6Cfg.RVH)
+@@ -579,7 +563,6 @@ module cva6_ptw
+                     // the same applies if the dirty flag is not set
+                     // g-intermediate nodes however never need write-permission
+                     && (!lsu_is_store_i || (pte.w && pte.d) || (ptw_stage_q == G_INTERMED_STAGE && CVA6Cfg.RVH))
+-                    && !vs_u_err
+                 ) begin
+                   if ((CVA6Cfg.RVH && ((ptw_stage_q == G_FINAL_STAGE) || !en_ld_st_g_translation_i)) || !CVA6Cfg.RVH)
+                     shared_tlb_update_o.valid = 1'b1;
+@@ -600,9 +583,9 @@ module cva6_ptw
+                 shared_tlb_update_o.valid = 1'b0;
+               end
+ 
+-              // check if 63:41 are all zeros, unless a VS-stage fault came first
++              // check if 63:41 are all zeros
+               if (CVA6Cfg.RVH) begin
+-                if (((v_i && is_instr_ptw_q) || (ld_st_v_i && !is_instr_ptw_q)) && ptw_stage_q == S_STAGE && state_d != PROPAGATE_ERROR && ((pte.ppn >> CVA6Cfg.GPPNW) != '0)) begin
++                if (((v_i && is_instr_ptw_q) || (ld_st_v_i && !is_instr_ptw_q)) && ptw_stage_q == S_STAGE && ((pte.ppn >> CVA6Cfg.GPPNW) != '0)) begin
+                   state_d = PROPAGATE_ERROR;
+                   ptw_stage_d = G_FINAL_STAGE;
+                   shared_tlb_update_o.valid = 1'b0;
+@@ -664,9 +647,9 @@ module cva6_ptw
+ 
+               end
+ 
+-              // check if 63:41 are all zeros, unless a VS-stage fault came first
++              // check if 63:41 are all zeros
+               if (CVA6Cfg.RVH) begin
+-                if (((v_i && is_instr_ptw_q) || (ld_st_v_i && !is_instr_ptw_q)) && ptw_stage_q == S_STAGE && state_d != PROPAGATE_ERROR && ((pte.ppn >> CVA6Cfg.GPPNW) != '0)) begin
++                if (((v_i && is_instr_ptw_q) || (ld_st_v_i && !is_instr_ptw_q)) && ptw_stage_q == S_STAGE && ((pte.ppn >> CVA6Cfg.GPPNW) != '0)) begin
+                   state_d = PROPAGATE_ERROR;
+                   ptw_stage_d = G_FINAL_STAGE;
+                 end
+diff --git a/core/load_store_unit.sv b/core/load_store_unit.sv
+index 8c1b6ef..76ce5c9 100644
+--- a/core/load_store_unit.sv
++++ b/core/load_store_unit.sv
+@@ -631,10 +631,11 @@ module load_store_unit
+   // determine whether this is a hypervisor load or store
+   if (CVA6Cfg.RVH) begin
+     always_comb begin : hyp_ld_st
+-      // check the operator to activate the right functional unit accordingly
++      // Decode the incoming instruction: both bits are stored in its
++      // lsu_bypass entry, whose head may be another instruction.
+       hs_ld_st_inst = 1'b0;
+       hlvx_inst     = 1'b0;
+-      case (lsu_ctrl.operation)
++      case (fu_data_i.operation)
+         // all loads go here
+         HLV_B, HLV_BU, HLV_H, HLV_HU, HLV_W, HSV_B, HSV_H, HSV_W, HLV_WU, HLV_D, HSV_D: begin
+           hs_ld_st_inst = 1'b1;

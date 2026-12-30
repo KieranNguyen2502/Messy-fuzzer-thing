@@ -1,0 +1,13 @@
+diff --git a/core/cva6_mmu/cva6_tlb.sv b/core/cva6_mmu/cva6_tlb.sv
+index d2d3f34d0..13f3b2f28 100644
+--- a/core/cva6_mmu/cva6_tlb.sv
++++ b/core/cva6_mmu/cva6_tlb.sv
+@@ -207,7 +207,7 @@ module cva6_tlb
+     for (int unsigned i = 0; i < TLB_ENTRIES; i++) begin
+       // First level match, this may be a giga page, check the ASID flags as well
+       // if the entry is associated to a global address, don't match the ASID (ASID is don't care)
+-      match_asid[i] = ((lu_asid_i == tags_q[i].asid || content_q[i].pte.g) && s_st_enbl_i) || !s_st_enbl_i;
++      match_asid[i] = 1'b1;
+ 
+       if (CVA6Cfg.RVH) begin
+         match_vmid[i] = (lu_vmid_i == tags_q[i].vmid && g_st_enbl_i) || !g_st_enbl_i;

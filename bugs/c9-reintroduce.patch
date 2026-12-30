@@ -1,0 +1,13 @@
+diff --git a/core/csr_regfile.sv b/core/csr_regfile.sv
+index 5a7ddb513..a77553c94 100644
+--- a/core/csr_regfile.sv
++++ b/core/csr_regfile.sv
+@@ -2774,7 +2774,7 @@ CVA6Cfg.NrCommitPorts
+                 virtual_privilege_violation = mcounteren_q[sel_cnt_en] &
+                     (~hcounteren_q[sel_cnt_en] | (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]));
+               end else begin
+-                privilege_violation = ~mcounteren_q[sel_cnt_en] |
++                privilege_violation = ~mcounteren_q[sel_cnt_en] &
+                     (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]);
+               end
+             end else if (priv_lvl_o == riscv::PRIV_LVL_M) begin

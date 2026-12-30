@@ -1,0 +1,23 @@
+# Everything is ignored except what is listed here: the CVA6 copies, tools, simulators and results are large
+# and can be rebuilt (see versions.txt) or rerun.
+/*
+!/.gitignore
+!/versions.txt
+!/bugs/
+!/cook-config/
+!/fuzzer/
+!/fuzzer_v2/
+!/mining/
+!/patches/
+!/sandbox/
+!/scripts/
+!/tests/
+!/riescue-cva6/
+/riescue-cva6/*
+!/riescue-cva6/cpu_config_256.json
+/fuzzer/runs/
+/fuzzer_v2/runs/
+/tests/build/
+__pycache__/
+*.elf
+*.log

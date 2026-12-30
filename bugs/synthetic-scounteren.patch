@@ -1,0 +1,22 @@
+diff --git a/core/csr_regfile.sv b/core/csr_regfile.sv
+index 5a7ddb513..2ad7ad030 100644
+--- a/core/csr_regfile.sv
++++ b/core/csr_regfile.sv
+@@ -2752,7 +2752,7 @@ CVA6Cfg.NrCommitPorts
+               if (v_q) begin
+                 privilege_violation = ~mcounteren_q[sel_cnt_en];
+                 virtual_privilege_violation = mcounteren_q[sel_cnt_en] &
+-                    (~hcounteren_q[sel_cnt_en] | (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]));
++                    (~hcounteren_q[sel_cnt_en]);
+               end else begin
+                 privilege_violation = ~mcounteren_q[sel_cnt_en] |
+                     (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]);
+@@ -2772,7 +2772,7 @@ CVA6Cfg.NrCommitPorts
+               if (v_q) begin
+                 privilege_violation = ~mcounteren_q[sel_cnt_en];
+                 virtual_privilege_violation = mcounteren_q[sel_cnt_en] &
+-                    (~hcounteren_q[sel_cnt_en] | (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]));
++                    (~hcounteren_q[sel_cnt_en]);
+               end else begin
+                 privilege_violation = ~mcounteren_q[sel_cnt_en] |
+                     (CVA6Cfg.RVS & ~scounteren_q[sel_cnt_en]);

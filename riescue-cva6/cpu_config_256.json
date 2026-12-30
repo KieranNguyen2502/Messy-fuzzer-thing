@@ -1,0 +1,589 @@
+{
+  "reset_pc": "0x8000_0000",
+  "mmap": {
+    "dram": {
+      "main_ram": {
+        "address": "0x8000_0000",
+        "size": "0x1000_0000"
+      }
+    },
+    "io": {
+      "uart": {
+        "address": "0x1000_0000",
+        "size": "0x1000"
+      },
+      "clint": {
+        "address": "0x0200_0000",
+        "size": "0xc_0000"
+      }
+    }
+  },
+  "features": {
+    "rv64": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "i": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "m": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "a": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "f": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "d": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "c": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "h": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "v": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "u": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "s": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "svinval": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zba": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zbb": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zbc": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 0
+    },
+    "zbs": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zfa": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zfh": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zfbfmin": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvfbfmin": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvfbfwma": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvkg": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvkned": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvknhb": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvfh": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvbb": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvbc": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zbkb": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zbkx": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zknd": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zkne": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zksed": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zksh": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zicbom": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 0
+    },
+    "zicboz": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zicond": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zihintpause": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zifencei": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 0
+    },
+    "zimop": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zcmop": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zawrs": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvdot4a8i": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zjpm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "svnapot": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "svpbmt": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "svadu": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sstc": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sscofpmf": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zicsr": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zicntr": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zihpm": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "ziccif": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ziccrse": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ziccamoa": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zicclsm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "za64rs": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zic64b": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zicbop": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zfhmin": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zkt": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvfhmin": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvkt": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zihintntl": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zcb": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "supm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ss1p13": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "svbare": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "sv39": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "svade": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssccptr": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sstvecd": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "sstvala": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "sscounterenw": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shcounterenw": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shvstvala": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shtvala": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shvstvecd": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shvsatpa": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "shgatpa": {
+      "supported": true,
+      "enabled": true,
+      "randomize": 100
+    },
+    "zvkng": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvksg": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zabha": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zacas": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ziccamoc": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zama16b": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sdtrig": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssstrict": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "svvptc": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sspm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "big_endian": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "debug": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvkn": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvkb": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssnpm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssstateen": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssu64xl": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sdext": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sv48": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sv57": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zkr": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "smaia": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssaia": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "smrnmi": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ssqosid": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "sha": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "smnpm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "smmpm": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "smstateen": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "ziccid": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvabd": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    },
+    "zvzip": {
+      "supported": false,
+      "enabled": false,
+      "randomize": 0
+    }
+  },
+  "interrupts_supported": {
+    "msi": true,
+    "mei": true,
+    "mti": true,
+    "ssi": true,
+    "sei": true,
+    "sti": true
+  },
+  "test_generation": {
+    "num_pmp_entries": 8
+  }
+}

@@ -1,0 +1,28 @@
+diff --git a/corev_apu/tb/ariane_tb.cpp b/corev_apu/tb/ariane_tb.cpp
+index 3653eaa51..5316d1e4f 100644
+--- a/corev_apu/tb/ariane_tb.cpp
++++ b/corev_apu/tb/ariane_tb.cpp
+@@ -342,17 +342,14 @@ done_processing:
+   long long addr;
+   long long len;
+ 
+-  size_t mem_size = 0xFFFFFF;
+   while(get_section(&addr, &len))
+   {
+-    if (addr == 0x80000000)
+-        read_section_void(addr, (void *) MEM , mem_size);
+-    if (addr == 0x84000000)
+-        try {
+-          read_section_void(addr, (void *) MEM_USER , mem_size);
+-        } catch (...){
+-          std::cerr << "No user memory instantiated ...\n";
+-        }
++    // Load every ELF section at its own offset (DRAM is 2**25 64-bit words),
++    // instead of the first 16 MiB of the address space byte by byte.
++    if (addr >= 0x80000000LL && addr + len <= 0x90000000LL)
++        read_section_void(addr, (char *) (void *) MEM + (addr - 0x80000000LL), len);
++    else
++        std::cerr << "WARNING: ELF section outside DRAM not loaded: 0x" << std::hex << addr << std::dec << "\n";
+   }
+ 
+   while (!dtm->done() && !jtag->done() && !(top->exit_o & 0x1)) {

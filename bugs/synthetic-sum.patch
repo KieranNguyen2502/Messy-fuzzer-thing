@@ -1,0 +1,13 @@
+diff --git a/core/cva6_mmu/cva6_mmu.sv b/core/cva6_mmu/cva6_mmu.sv
+index 4bc1c50ac..5f22c3913 100644
+--- a/core/cva6_mmu/cva6_mmu.sv
++++ b/core/cva6_mmu/cva6_mmu.sv
+@@ -594,7 +594,7 @@ module cva6_mmu
+     // Check if the User flag is set, then we may only access it in supervisor mode
+     // if SUM is enabled
+     daccess_err = en_ld_st_translation_i &&
+-              ((ld_st_priv_lvl_i == riscv::PRIV_LVL_S && (ld_st_v_i ? !vs_sum_i : !sum_i ) && dtlb_pte_q.u) || // SUM is not set and we are trying to access a user page in supervisor mode
++              ((ld_st_priv_lvl_i == riscv::PRIV_LVL_S && (ld_st_v_i ? 1'b0 : !sum_i ) && dtlb_pte_q.u) || // SUM is not set and we are trying to access a user page in supervisor mode
+     (ld_st_priv_lvl_i == riscv::PRIV_LVL_U && !dtlb_pte_q.u));
+ 
+     // The PTW checks R and MXR only on walks. The shared TLB refills the DTLB

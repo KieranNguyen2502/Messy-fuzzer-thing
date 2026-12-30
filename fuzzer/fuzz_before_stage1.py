@@ -1,0 +1,486 @@
+#!/usr/bin/env python3
+"""Hypervisor-aware differential fuzzer: Riescue environment + CSR feedback.
+
+  fuzz.py --out DIR [--tests N] [--feedback csr|none] [--sim stock] [--seed S]
+
+Each test is a list of random instructions run by a guest kernel (VS-mode) with
+both translation stages on. Riescue builds a pool of environments (boot code,
+page tables, trap handlers) once per campaign; a test's instructions are then
+patched into one of them. The test runs on Spike and CVA6 and the traces are
+compared.
+
+Feedback "csr" is ProcessorFuzz's CSR-transition coverage (HOST'23, section
+3.3), extended with the hypervisor CSRs: see transitions(). "none" is plain
+random generation. The budget is counted in tests, and results are processed in
+a fixed order, so a campaign is reproducible from its seed.
+"""
+import argparse
+import collections
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = '/home/kieran/trigcombo'
+sys.path.insert(0, f'{ROOT}/scripts')
+from compare_traces import events, same, SPIKE_EXC, CVA6_EXC  # noqa: E402
+
+ISA = 'rv64imafdch_zicsr_zifencei_zba_zbb_zbs_zbc_zcb_zicntr_zihpm_zicbom'
+RIESCUED = f'{ROOT}/riescue-venv/bin/riescued'
+SPIKE = f'{ROOT}/tools/install/bin/spike'
+CONFIG = f'{ROOT}/riescue-cva6/cpu_config_256.json'
+
+# ---------------------------------------------------------------- generator
+DATA = ['t0', 't1', 't2', 'a0', 'a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7',
+        's2', 's3', 's4', 's5', 's6', 's7', 't3', 't4', 't5', 't6']
+PTR = ['s8', 's9', 's10', 's11']
+# Guest pages; each breaks a different translation rule.
+PAGES = {
+    'pg_rw':   "v=1, r=1, w=1, a=1, d=1, pagesize=['4kb'], gstage_vs_leaf_pagesize=['4kb']",
+    'pg_big':  "v=1, r=1, w=1, a=1, d=1, pagesize=['2mb'], gstage_vs_leaf_pagesize=['4kb', '2mb']",
+    'pg_ro':   "v=1, r=1, w=0, a=1, d=1, pagesize=['4kb']",
+    'pg_inv':  "v=0, r=1, w=1, a=1, d=1, pagesize=['4kb']",
+    'pg_noa':  "v=1, r=1, w=1, a=0, d=0, pagesize=['4kb']",
+    'pg_ginv': "v=1, r=1, w=1, a=1, d=1, pagesize=['4kb'], v_leaf_gleaf=0",
+    'pg_gro':  "v=1, r=1, w=1, a=1, d=1, pagesize=['4kb'], w_leaf_gleaf=0",
+}
+GUEST_CSRS = ['sscratch', 'sepc', 'scause', 'stval']
+HYP_CSRS = ['hstatus', 'hedeleg', 'hideleg', 'hgatp', 'hvip', 'htval', 'hcounteren',
+            'vsstatus', 'vsscratch', 'vsepc', 'vscause', 'vstval', 'vsatp']
+M_CSRS = ['mstatus', 'mepc', 'mscratch', 'mtvec', 'medeleg', 'pmpcfg0']
+ALU3 = ('add sub sll slt sltu xor srl sra or and addw subw sllw srlw sraw mul mulh mulhu mulhsu div divu '
+        'rem remu mulw divw remw andn orn xnor max min rol ror sh1add sh2add clmul bset bext').split()
+LOADS = {'lb': 1, 'lbu': 1, 'lh': 2, 'lhu': 2, 'lw': 4, 'lwu': 4, 'ld': 8}
+STORES = {'sb': 1, 'sh': 2, 'sw': 4, 'sd': 8}
+KINDS = {'alu': 14, 'imm': 8, 'li': 6, 'load': 14, 'store': 12, 'amo': 4, 'lrsc': 2, 'ptr': 8, 'gcsr': 6,
+         'sstatus': 5, 'hcsr': 7, 'mcsr': 2, 'fence': 4, 'hfence': 2, 'hlv': 2, 'branch': 5, 'fp': 9}
+
+
+def gen_insn(r):
+    d, a, b, p = r.choice(DATA), r.choice(DATA), r.choice(DATA), r.choice(PTR)
+    kind = r.choices(list(KINDS), list(KINDS.values()))[0]
+    if kind == 'alu':
+        return f'{r.choice(ALU3)} {d}, {a}, {b}'
+    if kind == 'imm':
+        op = r.choice(['addi', 'xori', 'ori', 'andi', 'slti', 'addiw'])
+        return f'{op} {d}, {a}, {r.randint(-2048, 2047)}'
+    if kind == 'li':
+        v = r.choice([0, 1, (1 << 64) - 1, 1 << 63, (1 << 63) - 1,
+                      0x3ff0000000000000, 0x7ff0000000000000, 0x7ff8000000000000, 0xffffffff3f800000,
+                      r.getrandbits(12), r.getrandbits(32), r.getrandbits(64)])
+        return f'li {d}, {v:#x}'
+    if kind in ('load', 'store'):
+        op, size = r.choice(list((LOADS if kind == 'load' else STORES).items()))
+        # Aligned only: whether a misaligned access traps, and which trap wins
+        # over a page fault, is up to the implementation.
+        off = r.randrange(0, 2040)
+        off -= off % size
+        return f'{op} {d if kind == "load" else a}, {off}({p})'
+    if kind == 'amo':
+        op = r.choice(['add', 'swap', 'xor', 'or', 'and', 'max', 'minu'])
+        return f'amo{op}.{r.choice("wd")} {d}, {a}, ({p})'
+    if kind == 'lrsc':
+        return f'lr.d {d}, ({p}); sc.d {a}, {b}, ({p})'
+    if kind == 'ptr':
+        return f'li {p}, {r.choice(list(PAGES))}'
+    if kind in ('gcsr', 'hcsr', 'mcsr'):
+        c = r.choice({'gcsr': GUEST_CSRS, 'hcsr': HYP_CSRS, 'mcsr': M_CSRS}[kind])
+        return r.choice([f'csrr {d}, {c}', f'csrrw {d}, {c}, {a}', f'csrrs {d}, {c}, {a}', f'csrrc {d}, {c}, {a}'])
+    if kind == 'sstatus' and r.random() < .15:      # its three counter-enable bits only
+        return f'li {a}, {r.choice([1, 2, 4, 7])}; {r.choice(["csrrs", "csrrc"])} {d}, scounteren, {a}'
+    if kind == 'sstatus':               # SUM, MXR, SPP, SPIE, FS; SIE stays off
+        if r.random() < .3:             # FS as a whole: Off, Initial, Clean or Dirty
+            fs = r.choice([0, 1, 2, 3]) << 13
+            return f'li {a}, {FS:#x}; csrc sstatus, {a}; li {a}, {fs:#x}; csrs sstatus, {a}'
+        m = r.choice([1 << 18, 1 << 19, 1 << 8, 1 << 5])
+        # Result goes to x0: the allowed FS difference (see fp_modified) must not
+        # leak into branches or memory. The trap hook compares vsstatus instead.
+        return f'li {a}, {m:#x}; {r.choice(["csrs", "csrc"])} sstatus, {a}'
+    if kind == 'fence':
+        return r.choice(['fence', 'fence.i', 'sfence.vma', f'sfence.vma {p}, x0'])
+    if kind == 'hfence':
+        return r.choice(['hfence.vvma', 'hfence.gvma'])
+    if kind == 'hlv':
+        return r.choice([f'hlv.d {d}, ({p})', f'hsv.d {a}, ({p})', f'hlvx.wu {d}, ({p})'])
+    if kind == 'branch':
+        return f'{r.choice(["beq", "bne", "blt", "bgeu"])} {a}, {b}, 77f; addi {d}, {d}, 1; 77:'
+    f1, f2, f3 = (f'f{r.randrange(8)}' for _ in range(3))
+    t = r.choice('sd')
+    return r.choice([f'fmv.d.x {f1}, {a}', f'fmv.x.d {d}, {f1}', f'csrr {d}, fcsr', f'fsrmi {r.randrange(5)}',
+                     f'{r.choice(["fadd", "fsub", "fmul", "fdiv", "fmin"])}.{t} {f1}, {f2}, {f3}',
+                     f'fsqrt.{t} {f1}, {f2}', f'fmadd.{t} {f1}, {f2}, {f3}, {f1}', f'fcvt.w.{t} {d}, {f2}',
+                     f'fcvt.{t}.l {f1}, {a}', f'feq.{t} {d}, {f1}, {f2}', f'flt.{t} {d}, {f1}, {f2}',
+                     f'fld {f1}, {r.randrange(0, 255) * 8}({p})', f'fsd {f1}, {r.randrange(0, 255) * 8}({p})'])
+
+
+def mutate(r, parent, pool, length):
+    """New body from a kept one. Returns (body, name of the mutation)."""
+    body, how = list(parent['body']), r.choice(['edit', 'extend', 'cross'])
+    if how == 'extend':         # keep how the parent got somewhere, then explore from there
+        cut = r.randint(len(body) // 4, len(body) * 3 // 4)
+        body = body[:cut] + [gen_insn(r) for _ in range(length - cut)]
+    elif how == 'cross':        # first part of one test, last part of another
+        other = r.choice(pool)['body']
+        body = body[:r.randint(5, len(body))] + other[r.randrange(len(other)):]
+    else:
+        for _ in range(max(1, len(body) // r.choice([4, 8, 16]))):
+            op, i = r.choice(['replace', 'replace', 'insert', 'delete', 'swap']), r.randrange(len(body))
+            if op == 'replace':
+                body[i] = gen_insn(r)
+            elif op == 'insert':
+                body.insert(i, gen_insn(r))
+            elif op == 'delete' and len(body) > 10:
+                del body[i]
+            elif op == 'swap':
+                k = r.randrange(len(body))
+                body[i], body[k] = body[k], body[i]
+    return (body + [gen_insn(r) for _ in range(length - len(body))])[:length], how     # same length for every test
+
+
+# Read by the trap hook into a register, so the trace comparison sees them.
+HOOK_CSRS = ['mepc', 'mtval', 'mtval2', 'mtinst', 'mstatus', 'hstatus', 'hedeleg', 'hideleg', 'hvip',
+             'vsstatus', 'vsscratch', 'vsepc', 'vscause', 'vstval', 'vsatp', 'hgatp']
+
+
+SLOTS = 1000      # instruction slots reserved for the body in each environment
+
+
+def body_asm(body):
+    """The fuzzed part: the instructions, a jump over the unused slots, nop filling."""
+    return ['fuzz_begin:'] + [f'    {x}' for x in body] + \
+           ['    j fuzz_end', f'    .fill {SLOTS} - (. - fuzz_begin) / 4, 4, 0x13', 'fuzz_end:']
+
+
+def render(body):
+    out = [';#test.name       fuzz', ';#test.arch       rv64', ';#test.priv       super',
+           ';#test.env        virtualized', ';#test.paging     sv39', ';#test.paging_g   sv39',
+           '.section .code, "ax"', 'test_setup:', '    ;#test_passed()']
+    for n, attrs in PAGES.items():
+        out += [f';#random_addr(name={n}, type=linear, size=0x1000, and_mask=0xfffffffffffff000)',
+                f';#random_addr(name={n}_p, type=physical, size=0x1000, and_mask=0xfffffffffffff000)',
+                f';#page_mapping(lin_name={n}, phys_name={n}_p, {attrs})']
+    out += [';#discrete_test(test=fuzz_body)', 'fuzz_body:', '.option push', '.option norvc']
+    out += [f'    li {d}, {i * 0x1111111111:#x}' for i, d in enumerate(DATA)]
+    out += [f'    li {p}, pg_rw' for p in PTR]
+    out += body_asm(body) + ['.option pop', '    ;#test_passed()']
+    out += ['test_cleanup:', '    ;#test_passed()', 'excp_handler_pre:']
+    out += [f'    csrr t0, {c}' for c in HOOK_CSRS] + ['    ret', 'excp_handler_post:', '    ret', '.section .data']
+    return '\n'.join(out) + '\n'
+
+
+# ---------------------------------------------------------------- comparison
+# CSRs whose reset value the two implementations choose differently and Riescue
+# only reads. A register loaded from one is "tainted": differences that flow
+# from it are accepted until the register is overwritten.
+KNOWN_RESET_DIFF = {0x3a0: 'pmpcfg0', 0x10a: 'senvcfg'}
+
+
+def zero_allowed(enc, a, b):
+    """mtinst/htinst may always be 0 instead of the trapping instruction."""
+    return is_csr(enc) and enc >> 20 in (0x34a, 0x64a) and any(x[3] and x[3][0].endswith('=0x0') for x in (a, b))
+
+
+FS, SD = 3 << 13, 1 << 63
+
+
+def fp_modified(log):
+    """For each event compare() sees: was FP state really modified since FS was last set below Dirty?
+
+    Spike marks FS Dirty on every FP comparison or conversion, even one that
+    changes nothing; the spec allows that, and CVA6 is more precise.
+    """
+    out, real, flags = [], False, {}
+    for line in open(log, errors='replace'):
+        m = DONE.match(line)
+        if m and int(m.group(1), 16) >= 0x80000000:
+            rest = m.group(3)
+            for k, v in CSRW.findall(rest):
+                if k in ('fflags', 'frm'):
+                    real |= flags.get(k, 0) != int(v, 16)
+                    flags[k] = int(v, 16)
+                elif k in ('vsstatus', 'sstatus') and is_csr(int(m.group(2), 16)) and int(v, 16) & FS != FS:
+                    real = False
+            real |= bool(re.search(r'\bf\d+\s+0x', rest))
+            out.append(real)
+        elif EXC_ANY.search(line) and int(EXC_ANY.search(line).group(1), 16) >= 0x80000000:
+            out.append(real)
+    return out
+
+
+def only_overreported_dirty(a, b, modified):
+    """Status read where Spike says FS=Dirty, CVA6 does not, and nothing was modified."""
+    if modified or not is_csr(a[2]) or a[2] >> 20 not in (0x100, 0x200, 0x300) or not (a[3] and b[3]):
+        return False
+    x, y = (int(e[3][0].split('=')[1], 16) for e in (a, b))
+    return (x ^ y) & ~(FS | SD) == 0 and x & FS == FS and y & FS != FS
+
+
+def is_csr(enc):
+    return enc & 0x7f == 0x73 and enc >> 12 & 3 != 0
+
+
+def compare(s, c, modified=()):
+    """None if the traces agree, else a dict describing the first difference."""
+    while len(s) > len(c) and len(s) > 1 and s[-1] == s[-2]:
+        s.pop()
+    taint = set()
+    for i in range(max(len(s), len(c))):
+        a = s[i] if i < len(s) else None
+        b = c[i] if i < len(c) else None
+        tolerated = False
+        if a and a[0] == 'ins':
+            enc = a[2]
+            if is_csr(enc):
+                tolerated = enc >> 20 in KNOWN_RESET_DIFF
+            elif enc & 3 == 3:
+                tolerated = bool({enc >> 15 & 31, enc >> 20 & 31} & taint)
+        if not same(a, b):
+            same_insn = a and b and a[0] == b[0] == 'ins' and a[1:3] == b[1:3]
+            if same_insn and (zero_allowed(a[2], a, b) or
+                              (i < len(modified) and only_overreported_dirty(a, b, modified[i]))):
+                tolerated = True
+            if not (tolerated and same_insn):
+                return {'row': i, 'spike': repr(a), 'cva6': repr(b), 'sig': signature(a, b)}
+        if a and a[0] == 'ins':
+            for reg in a[3]:
+                name = reg.split('=')[0]
+                if name[0] == 'x':
+                    (taint.add if tolerated else taint.discard)(int(name[1:]))
+    return None
+
+
+def signature(a, b):
+    """Short label that groups mismatches with the same likely cause."""
+    if a is None or b is None:
+        return ('cva6' if b is None else 'spike') + '-ended-early'
+    kind = {('ins', 'ins'): 'value' if a[1] == b[1] else 'path', ('exc', 'exc'): 'trap-pc',
+            ('exc', 'ins'): 'only-spike-traps', ('ins', 'exc'): 'only-cva6-traps'}[a[0], b[0]]
+    ev = a if a[0] == 'ins' else b
+    if ev[0] != 'ins':
+        return kind
+    e = ev[2]
+    return f'{kind}:csr-{e >> 20:#x}' if is_csr(e) else f'{kind}:op-{e & 0x707f:#x}'
+
+
+# ---------------------------------------------------------------- feedback
+INSN = re.compile(r'^core\s+0: (0x[0-9a-f]{16}) \(0x[0-9a-f]+\) (\S+)')
+DONE = re.compile(r'^core\s+0: \d (0x[0-9a-f]{16}) \((0x[0-9a-f]+)\)(.*)')
+CSRW = re.compile(r'\bc\d+_(\w+) 0x([0-9a-f]+)')
+EXC = re.compile(r'exception trap_(\w+), epc (0x[0-9a-f]+)')
+EXC_ANY = re.compile(r'exception \w+, epc (0x[0-9a-f]+)')
+X5 = re.compile(r'\bx5\s+0x([0-9a-f]+)')
+STATUS = ('mstatus', 'vsstatus', 'hstatus')         # ProcessorFuzz criterion C1
+CONFIG_CSRS = ('scounteren',)                       # C2: writes to these do count
+HOOK_READ = {0x300022f3: 'mstatus', 0x200022f3: 'vsstatus', 0x600022f3: 'hstatus'}
+
+
+def transitions(log, lo, hi):
+    """CSR transitions caused by the fuzzed instructions (PCs in [lo, hi)).
+
+    As in ProcessorFuzz, a transition is (mnemonic, state before, state after),
+    where a state is all monitored CSR values together, in two groups:
+    privileged (status CSRs, last trap cause, scounteren) and floating point
+    (frm, fflags). An explicit write to a status CSR changes the state but is
+    not itself a transition. Spike does not log what a trap does to the CSRs,
+    so the state after a trap comes from the registers our trap hook reads.
+    Also returns the (mnemonic, trap cause) pairs, as an independent yardstick.
+    """
+    priv, fp = {'cause': None}, {'frm': 0, 'fflags': 0}
+    seen, traps, mnem, pending = set(), set(), '?', None
+    snap = lambda d: tuple(sorted((k, str(v)) for k, v in d.items()))
+    for line in open(log, errors='replace'):
+        m = DONE.match(line)
+        if m:
+            pc, enc, rest = int(m.group(1), 16), int(m.group(2), 16), m.group(3)
+            inside = lo <= pc < hi
+            if pending and enc in HOOK_READ:
+                v = X5.search(rest)
+                if v:
+                    priv[HOOK_READ[enc]] = int(v.group(1), 16)
+                if enc == 0x200022f3:               # last of the three in the hook
+                    seen.add((pending[0], pending[1], snap(priv)))
+                    pending = None
+                continue
+            writes = [(k, int(v, 16)) for k, v in CSRW.findall(rest)]
+            if not writes:
+                continue
+            p0, f0 = snap(priv), snap(fp)
+            for k, v in writes:
+                if k in STATUS or k in CONFIG_CSRS:
+                    priv[k] = v
+                elif k in fp:
+                    fp[k] = v
+            if inside:
+                explicit = is_csr(enc)
+                if snap(priv) != p0 and (not explicit or any(k in CONFIG_CSRS for k, _ in writes)):
+                    seen.add((mnem, p0, snap(priv)))
+                if snap(fp) != f0 and (not explicit or any(k == 'frm' for k, _ in writes)):
+                    seen.add((mnem, f0, snap(fp)))
+            continue
+        m = INSN.match(line)
+        if m:
+            mnem = m.group(2)
+            continue
+        m = EXC.search(line)
+        if m and lo <= int(m.group(2), 16) < hi:
+            traps.add((mnem, m.group(1)))
+            pending = (mnem, snap(priv))
+            priv['cause'] = m.group(1)
+    return seen, traps
+
+
+# ---------------------------------------------------------------- one test
+def tool(*cmd):
+    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
+
+
+def build_env(job):
+    """Have Riescue build one environment; returns what patching a body needs."""
+    d, seed, body = job
+    os.makedirs(d)
+    with open(f'{d}/fuzz.s', 'w') as f:
+        f.write(render(body))
+    env = dict(os.environ, PATH=f'{ROOT}/riescue-venv/bin:' + os.environ['PATH'])
+    with open(f'{d}/gen.log', 'w') as f:
+        subprocess.run([RIESCUED, '--testfile', f'{d}/fuzz.s', '--cpuconfig', CONFIG, '--seed', str(seed),
+                        '--run_dir', f'{d}/r', '--setup_pmp', '--deleg_excp_to', 'machine',
+                        '--interrupts_disabled', '--skip_instruction_for_unexpected', '--save_restore_gprs',
+                        '--excp_hooks', '--repeat_times', '1', '--run_iss', '--iss', 'spike',
+                        '--third_party_spike', '--spike_path', SPIKE, '--spike_isa', ISA,
+                        '--spike_max_instr', '300000'], stdout=f, stderr=f, env=env, cwd=d, timeout=120)
+    elf = f'{d}/r/fuzz'
+    sym = {n: int(v, 16) for v, n in re.findall(r'^(\w+) \w (\w+)$', tool('riscv64-unknown-elf-nm', elf), re.M)}
+    lo, hi = sym['fuzz_begin'], sym['fuzz_end']
+    assert hi - lo == SLOTS * 4
+    off = None
+    for line in tool('riscv64-unknown-elf-readelf', '-lW', elf).splitlines():
+        f = line.split()
+        if f and f[0] == 'LOAD' and int(f[2], 16) <= lo and hi <= int(f[2], 16) + int(f[4], 16):
+            off = int(f[1], 16) + lo - int(f[2], 16)
+    assert off is not None, 'body not in one segment'
+    pages = {n: sym[n] for n in PAGES if n in sym}
+    text = ''.join(open(f'{d}/r/{x}').read() for x in os.listdir(f'{d}/r') if x.endswith(('.inc', '.S')))
+    for n in PAGES:
+        pages.setdefault(n, int(re.search(rf'^\s*\.equ\s+{n}\s*,\s*(\w+)', text, re.M).group(1), 0))
+    return {'elf': elf, 'lo': lo, 'hi': hi, 'off': off, 'tohost': sym['tohost'], 'pages': pages}
+
+
+def patch(env, body, d):
+    """Assemble the body on its own and write it over the environment's body slots."""
+    src = [f'.equ {n}, {v:#x}' for n, v in env['pages'].items()] + ['.option norvc'] + body_asm(body)
+    with open(f'{d}/body.s', 'w') as f:
+        f.write('\n'.join(src) + '\n')
+    tool('riscv64-unknown-elf-gcc', '-c', '-march=' + ISA, '-mabi=lp64d', f'{d}/body.s', '-Wl,--no-relax',
+         '-o', f'{d}/body.o')
+    # Link at the real address so every branch is resolved, then take the bytes.
+    tool('riscv64-unknown-elf-ld', '--no-relax', f'-Ttext={env["lo"]:#x}', '-e', 'fuzz_begin', f'{d}/body.o',
+         '-o', f'{d}/body.elf')
+    tool('riscv64-unknown-elf-objcopy', '-O', 'binary', '-j', '.text', f'{d}/body.elf', f'{d}/body.bin')
+    code = open(f'{d}/body.bin', 'rb').read()
+    if len(code) != SLOTS * 4:
+        raise ValueError(f'body is {len(code)} bytes')
+    data = bytearray(open(env['elf'], 'rb').read())
+    data[env['off']:env['off'] + len(code)] = code
+    with open(f'{d}/fuzz', 'wb') as f:
+        f.write(data)
+
+
+def run_test(job):
+    d, body, env_i, env, sim = job
+    os.makedirs(d)
+    res = {'dir': d, 'body': body, 'env': env_i, 'mismatch': None, 'error': None}
+    try:
+        patch(env, body, d)
+        elf, slog = f'{d}/fuzz', f'{d}/spike.log'
+        with open(slog, 'w') as f:
+            subprocess.run([SPIKE, '-l', '--log-commits', '--priv=msu', f'--isa={ISA}_zicclsm', elf],
+                           stdout=f, stderr=f, timeout=20)
+        res['trans'], res['pairs'] = transitions(slog, env['lo'], env['hi'])
+        if sim == 'none':
+            return res
+        with open(f'{d}/cva6.log', 'w') as f:
+            try:
+                subprocess.run([f'{ROOT}/sims/{sim}', '--seed', '1', '+debug_disable=1', elf, '+tb_performance_mode',
+                                f'+elf_file={elf}', '+core_name=cv64a6', f'+tohost_addr={env["tohost"]:x}'],
+                               stdout=f, stderr=f, cwd=d, timeout=30)
+            except subprocess.TimeoutExpired:
+                res['error'] = 'cva6-timeout'
+        s = events(slog, SPIKE_EXC, 'spike')
+        c = events(f'{d}/trace_rvfi_hart_00.dasm', CVA6_EXC, 'cva6')
+        res['traps'] = sum(e[0] == 'exc' for e in s)
+        res['events'] = len(s)
+        res['mismatch'] = compare(s, c, fp_modified(slog))
+    except subprocess.CalledProcessError as e:
+        res['error'] = 'tool: ' + e.stderr.strip().splitlines()[-1][-100:]
+    except Exception as e:              # keep the campaign alive, but report it
+        res['error'] = f'{type(e).__name__}: {e}'
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--tests', type=int, default=200)
+    ap.add_argument('--feedback', choices=['csr', 'none'], default='csr')
+    ap.add_argument('--sim', default='stock', help='binary in ~/trigcombo/sims, or "none" to run Spike only')
+    ap.add_argument('--envs', type=int, default=24, help='number of Riescue environments')
+    ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--jobs', type=int, default=10)
+    ap.add_argument('--length', type=int, default=50)
+    a = ap.parse_args()
+    out = os.path.abspath(a.out)
+    os.makedirs(out)                    # refuses to reuse a folder, so results never mix
+    r, pool, covered, pairs = random.Random(a.seed), [], set(), set()
+    er = random.Random(f'env{a.seed}')
+    with ThreadPoolExecutor(a.jobs) as ex:
+        envs = list(ex.map(build_env, [(f'{out}/env{i:02d}', er.randrange(1, 1 << 30), []) for i in range(a.envs)]))
+    sigs, first, errors, t0, n = collections.Counter(), {}, collections.Counter(), time.time(), 0
+    with ThreadPoolExecutor(a.jobs) as ex, open(f'{out}/results.jsonl', 'w') as log:
+        while n < a.tests:
+            batch, hows = [], []
+            for k in range(min(20, a.tests - n)):
+                fresh = not pool or r.random() < .2
+                if fresh:
+                    body, e = [gen_insn(r) for _ in range(a.length)], r.randrange(a.envs)
+                    hows.append('fresh')
+                else:
+                    parent = r.choice(pool)
+                    body, how = mutate(r, parent, pool, a.length)
+                    e = r.randrange(a.envs)
+                    hows.append(how)
+                batch.append((f'{out}/t{n + k + 1:05d}', body, e, envs[e], a.sim))
+            for res, how in zip(ex.map(run_test, batch), hows):
+                n += 1
+                new = res.pop('trans', set()) - covered
+                covered |= new
+                pairs |= res.pop('pairs', set())
+                res.update(n=n, how=how, new=len(new), covered=len(covered), pairs=len(pairs))
+                if new and a.feedback == 'csr' and not res['error']:
+                    pool.append(res)
+                if res['error']:
+                    errors[res['error'][:60]] += 1
+                keep = bool(res['error'])
+                if res['mismatch']:
+                    sig = res['mismatch']['sig']
+                    sigs[sig] += 1
+                    first.setdefault(sig, n)
+                    keep = keep or sigs[sig] <= 3
+                log.write(json.dumps(res) + '\n')
+                if not keep:
+                    shutil.rmtree(res['dir'])
+            log.flush()
+    dt = time.time() - t0
+    print(f'{n} tests in {dt:.0f} s ({n / dt:.1f}/s)  feedback={a.feedback} sim={a.sim} seed={a.seed}')
+    print(f'CSR transitions covered: {len(covered)}   trap kinds: {len(pairs)}   seeds kept: {len(pool)}   errors: {dict(errors)}')
+    print(f'mismatching tests: {sum(sigs.values())}')
+    for sig, k in sigs.most_common():
+        print(f'  {k:5d} x {sig:32s} first at test {first[sig]}')
+
+
+if __name__ == '__main__':
+    main()
