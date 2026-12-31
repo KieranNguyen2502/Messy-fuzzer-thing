@@ -4,9 +4,10 @@
 Runs accesses with a known right answer on Spike and CVA6. Prints one line per check.
 """
 import os, re, shutil, sys, tempfile
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
+fuzz.FILL = False        # these answers assume pages full of zeros (fuzzer_v2 fills them)
 
 SUM, MXR = 1 << 18, 1 << 19
 def status(v): return [f'li t0, {SUM | MXR:#x}; csrc sstatus, t0', f'li t0, {v:#x}; csrs sstatus, t0']

@@ -7,7 +7,7 @@ all: cycles beyond those of an empty program. Argument: names of bugs (default a
 """
 import collections, os, re, shutil, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
 SUM, MXR, FS, HU = 1 << 18, 1 << 19, 3 << 13, 1 << 9

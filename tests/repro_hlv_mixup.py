@@ -6,7 +6,7 @@ the guest's page (holds 0xBBBB). Argument: simulator (default stock).
 """
 import shutil, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
 sim = sys.argv[1] if len(sys.argv) > 1 else 'stock'

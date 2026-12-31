@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Does the pair reward score as described, and is the control a fair one? Answers worked out by hand."""
 import collections, json, math, random, sys
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import detectors, reward
 

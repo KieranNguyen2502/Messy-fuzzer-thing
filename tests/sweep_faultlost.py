@@ -6,7 +6,7 @@ Prints how often the bug's condition occurred (probe CPU) and whether real_fault
 """
 import collections, re, shutil, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
 SUM = 1 << 18

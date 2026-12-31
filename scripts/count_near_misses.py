@@ -6,7 +6,7 @@ condition, beyond those of an empty program in the same environment. Arguments: 
 """
 import collections, json, os, re, shutil, sys, threading
 T = '/home/kieran/trigcombo'
-sys.path.insert(0, f'{T}/fuzzer')
+sys.path.insert(0, os.environ.get('FUZZER', f'{T}/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
 seed, tests, jobs = sys.argv[1:4]

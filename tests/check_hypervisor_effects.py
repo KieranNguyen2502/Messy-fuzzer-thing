@@ -4,9 +4,10 @@
 Every line has a known right answer. Runs on Spike and CVA6. Argument: simulator (default stock).
 """
 import shutil, sys, tempfile
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import fuzz
+fuzz.FILL = False        # these answers assume pages full of zeros (fuzzer_v2 fills them)
 from fuzz import VTVM, SPVP
 
 G1, G2 = fuzz.HMAPS

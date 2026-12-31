@@ -8,7 +8,7 @@ Then the model behind the detectors is broken on purpose in several ways: each m
 """
 import collections, random, shutil, sys, tempfile
 from concurrent.futures import ProcessPoolExecutor
-sys.path.insert(0, '/home/kieran/trigcombo/fuzzer')
+sys.path.insert(0, __import__('os').environ.get('FUZZER', '/home/kieran/trigcombo/fuzzer'))
 sys.dont_write_bytecode = True
 import detectors, fuzz
 from fuzz import C_BRK, C_ILL, C_UCALL, VTSR, VTVM
@@ -87,8 +87,8 @@ def run(job):
 
 F = detectors.V | detectors.R | detectors.W | detectors.X | detectors.AD
 MISTAKES = {'second guest table: pg_noa for the kernel': lambda m: m.second.update(pg_noa=F),
-            'first guest table: pg_ro writable': lambda m: m.first.update(pg_ro=(F, 1, 1)),
-            'first host map: pg_ginv valid': lambda m: m.first.update(pg_ginv=(F, 1, 1)),
+            'first guest table: pg_ro writable': lambda m: m.first.update(pg_ro=(F, 1, 1, 1)),
+            'first host map: pg_ginv valid': lambda m: m.first.update(pg_ginv=(F, 1, 1, 1)),
             'second host map: pg_ro valid': lambda m: m.host2.update(pg_ro=(False, F | detectors.U)),
             'second host map: device writable': lambda m: m.host2.update(pg_dev=(False, F | detectors.U)),
             'traps never go to the guest': lambda m: setattr(m, 'handler', lambda s, c: c and ('M' if not s['medeleg'] >> c & 1 else 'HS'))}
